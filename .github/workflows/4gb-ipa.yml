@@ -57,14 +57,14 @@ jobs:
       - name: Publish IPA release asset
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: poki-4gb-build-\${{ github.run_number }}
-          name: Poki 4GB Experimental IPA (build \${{ github.run_number }})
+          tag_name: poki-4gb-build-${{ github.run_number }}
+          name: Poki 4GB Experimental IPA (build ${{ github.run_number }})
           prerelease: true
           files: |
             out/Poki-external-unsigned.ipa
             out/SHA256SUMS
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload IPA build artifact
         uses: actions/upload-artifact@v4
