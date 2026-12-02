@@ -33,8 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           rsync -a --exclude='.git/' upstream/ ./
-          git apply --check patches/poki-local-ai-unlock.patch
-          git apply patches/poki-local-ai-unlock.patch
+          python3 patches/apply-4gb-compat.py
           grep -n 'return true' native/ios-app/Poki/History/BacktapeModel.swift
           grep -n 'memoryRecommended' native/ios-app/Poki/History/BacktapeModel.swift
           echo "4GB experimental patch applied."
