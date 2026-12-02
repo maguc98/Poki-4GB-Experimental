@@ -78,4 +78,16 @@ for path in (
     if "memoryRecommended" not in text:
         raise SystemExit(f"{path}: compatibility edit did not apply")
 
-print("4GB experimental MLX changes applied and verified.")
+
+replace_once(
+    ".github/actions/build-ipa/action.yml",
+    """        if [ "$(printf '%s\\n' 27.1 "$SDK" | sort -V | head -1)" != 27.1 ]; then
+          echo "::error::The iOS SDK is $SDK. Poki needs 27.1 or later to fill the iPhone Duo's displays; run this job on the xcode-27 runner."
+          exit 1
+        fi""",
+    """        if [ "$(printf '%s\\n' 27.1 "$SDK" | sort -V | head -1)" != 27.1 ]; then
+          echo "::warning::Using iOS SDK $SDK for this non-Duo experimental build."
+        fi""",
+)
+
+print("4GB experimental MLX changes and non-Duo SDK override applied and verified.")
