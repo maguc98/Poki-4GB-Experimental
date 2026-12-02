@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/4gb-ipa.yml"
       - "patches/poki-local-ai-unlock.patch"
+      - "patches/apply-4gb-compat.py"
   workflow_dispatch:
 
 permissions:
