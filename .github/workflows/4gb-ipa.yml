@@ -1,0 +1,74 @@
+name: Poki 4GB Experimental IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/4gb-ipa.yml"
+      - "patches/poki-local-ai-unlock.patch"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout this build configuration
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream Poki source
+        uses: actions/checkout@v4
+        with:
+          repository: JosssphZhou/poki
+          ref: e76bb234fb63b1cc18f78b2376f5a66e5a7a562a
+          path: upstream
+          persist-credentials: false
+
+      - name: Assemble source and apply 4GB compatibility patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          rsync -a --exclude='.git/' upstream/ ./
+          git apply --check patches/poki-local-ai-unlock.patch
+          git apply patches/poki-local-ai-unlock.patch
+          grep -n 'return true' native/ios-app/Poki/History/BacktapeModel.swift
+          grep -n 'memoryRecommended' native/ios-app/Poki/History/BacktapeModel.swift
+          echo "4GB experimental patch applied."
+
+      - name: Check Xcode toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Build Poki unsigned IPA
+        id: build
+        uses: ./.github/actions/build-ipa
+        with:
+          editions: external
+
+      - name: Publish IPA release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: poki-4gb-build-\${{ github.run_number }}
+          name: Poki 4GB Experimental IPA (build \${{ github.run_number }})
+          prerelease: true
+          files: |
+            out/Poki-external-unsigned.ipa
+            out/SHA256SUMS
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload IPA build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Poki-4GB-Experimental-IPA
+          path: out/Poki-external-unsigned.ipa
+          if-no-files-found: error
