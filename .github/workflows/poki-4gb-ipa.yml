@@ -1,0 +1,192 @@
+name: Poki 4GB experimental IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/poki-4gb-ipa.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out this workflow repository
+        uses: actions/checkout@v4
+
+      - name: Check out upstream Poki source
+        uses: actions/checkout@v4
+        with:
+          repository: JosssphZhou/poki
+          ref: main
+          path: poki
+          persist-credentials: false
+
+      - name: Select the newest installed Xcode
+        working-directory: poki
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Apply the 4 GB experimental compatibility patch
+        working-directory: poki
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          def replace_once(path, old, new):
+              p = Path(path)
+              source = p.read_text()
+              count = source.count(old)
+              if count != 1:
+                  raise SystemExit(f"{path}: expected one patch target, found {count}")
+              p.write_text(source.replace(old, new, 1))
+
+          replace_once(
+              "native/ios-app/Poki/History/BacktapeModel.swift",
+              '''    /// MLX needs a real GPU and room for about 1 GB of weights beside the app: an iPhone with 6 GB
+              /// of memory or more (the page says so, see `requirement`).
+              nonisolated static var supported: Bool {
+                  #if canImport(MLXLLM) && !targetEnvironment(simulator)
+                  return ProcessInfo.processInfo.physicalMemory >= 5_500_000_000
+                  #else
+                  return false
+                  #endif
+              }''',
+              '''    /// Experimental on physical iPhones with less than 6 GB of RAM. This removes the app's
+              /// hard block only; it does not guarantee that a model will fit or run without Jetsam.
+              nonisolated static var supported: Bool {
+                  #if canImport(MLXLLM) && !targetEnvironment(simulator)
+                  return ProcessInfo.processInfo.physicalMemory > 0
+                  #else
+                  return false
+                  #endif
+              }
+
+              /// The original 6 GB recommendation, retained for the UI and generation safeguards.
+              nonisolated static var memoryRecommended: Bool {
+                  #if canImport(MLXLLM) && !targetEnvironment(simulator)
+                  return ProcessInfo.processInfo.physicalMemory >= 5_500_000_000
+                  #else
+                  return false
+                  #endif
+              }'''
+          )
+
+          replace_once(
+              "native/ios-app/Poki/History/BacktapeModel.swift",
+              "generateParameters: GenerateParameters(maxTokens: maxTokens, temperature: temperature),",
+              "generateParameters: GenerateParameters(maxTokens: BacktapeModel.memoryRecommended ? maxTokens : min(maxTokens, 64), temperature: temperature),"
+          )
+
+          replace_once(
+              "native/ios-app/Poki/Settings/LocalModels.swift",
+              '''                    if !BacktapeModel.supported {
+                          Text("This iPhone does not have the memory to run a downloaded model.")
+                      } else {
+                          Text("Only one downloaded model is kept. What a local model is asked never leaves the phone.")
+                      }''',
+              '''                    if !BacktapeModel.memoryRecommended {
+                          Text("Experimental on this iPhone: it has less than 6 GB of memory. Start with Qwen 3 1.7B. Generation is capped at 64 tokens to reduce memory pressure.")
+                      } else {
+                          Text("Only one downloaded model is kept. What a local model is asked never leaves the phone.")
+                      }'''
+          )
+
+          replace_once(
+              "native/ios-app/Poki/Settings/LocalModels.swift",
+              'LabeledContent("Requires", value: AppLocalization.text("iPhone with 6 GB of Memory"))',
+              'LabeledContent("Memory", value: AppLocalization.text(BacktapeModel.memoryRecommended ? "Recommended" : "Experimental"))'
+          )
+
+          replace_once(
+              "native/ios-app/Poki/Settings/LocalModels.swift",
+              'if !BacktapeModel.supported { return "This iPhone does not have enough memory to run this model." }',
+              'if !BacktapeModel.memoryRecommended { return "Experimental on this iPhone. Generation is capped at 64 tokens; start with Qwen 3 1.7B and watch for memory pressure." }'
+          )
+
+          print("Applied 4 GB experimental patch to BacktapeModel and LocalModels.")
+          PY
+
+      - name: Build PokiLauncher for iPhone and simulator
+        working-directory: poki
+        run: |
+          set -euo pipefail
+          native/launcher/fetch-idevice.sh
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo build --release --locked --target aarch64-apple-ios --manifest-path native/launcher/Cargo.toml
+          cargo build --release --locked --target aarch64-apple-ios-sim --manifest-path native/launcher/Cargo.toml
+
+      - name: Run Swift package tests
+        working-directory: poki
+        run: |
+          set -euo pipefail
+          swift test --package-path native/ios/PokiLoopback
+          swift test --package-path native/ios/PokiCore
+
+      - name: Generate Xcode projects
+        working-directory: poki
+        run: |
+          set -euo pipefail
+          native/ios-app/scripts/make-assets.sh
+          brew install xcodegen
+          xcodegen generate --spec native/ios-app/project.yml
+          xcodegen generate --spec native/ios-app/project-external.yml
+
+      - name: Build and package unsigned IPAs
+        working-directory: poki
+        env:
+          RELEASE_VERSION: ${{ vars.POKI_VERSION }}
+          RELEASE_BUILD: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          mkdir -p build out
+          VERSION="${RELEASE_VERSION:-$(cat native/ios-app/VERSION)}"
+          BUILD="${RELEASE_BUILD}"
+          for edition in local external; do
+            project=Poki
+            ipa=Poki-unsigned.ipa
+            if [ "$edition" = external ]; then
+              project=PokiExternal
+              ipa=Poki-external-unsigned.ipa
+            fi
+            xcodebuild build \
+              -project "native/ios-app/$project.xcodeproj" -scheme Poki -configuration Release \
+              -destination generic/platform=iOS -derivedDataPath "build/app-$edition" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO ARCHS=arm64 \
+              MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+              2>&1 | tee "build/app-$edition.log" | grep -E "error:|BUILD (SUCCEEDED|FAILED)|\\*\\* "
+            native/ios-app/scripts/package-app.sh \
+              "build/app-$edition/Build/Products/Release-iphoneos/Poki.app" \
+              "$edition" "out/$ipa" "$VERSION" "$BUILD"
+          done
+          (cd out && shasum -a 256 *.ipa | tee SHA256SUMS)
+          ls -lh out/*.ipa
+
+      - name: Upload unsigned IPA files
+        uses: actions/upload-artifact@v4
+        with:
+          name: Poki-4GB-Experimental-unsigned-IPAs
+          path: |
+            poki/out/*.ipa
+            poki/out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Poki-4GB-Experimental-build-logs
+          path: poki/build/app-*.log
+          if-no-files-found: ignore
+          retention-days: 14
