@@ -86,19 +86,31 @@ jobs:
               "generateParameters: GenerateParameters(maxTokens: BacktapeModel.memoryRecommended ? maxTokens : min(maxTokens, 64), temperature: temperature),"
           )
 
+          path = Path("native/ios-app/Poki/Settings/LocalModels.swift")
+          source = path.read_text()
+          old = "if !BacktapeModel.supported {"
+          if source.count(old) < 2:
+              raise SystemExit("LocalModels.swift: expected both hardware guard references")
+          source = source.replace(old, "if !BacktapeModel.memoryRecommended {", 1)
+          old_footer = 'if !BacktapeModel.supported { return "This iPhone does not have enough memory to run this model." }'
+          if source.count(old_footer) != 1:
+              raise SystemExit("LocalModels.swift: did not find the model detail memory footer")
+          source = source.replace(
+              old_footer,
+              'if !BacktapeModel.memoryRecommended { return "Experimental on this iPhone. Generation is capped at 64 tokens; start with Qwen 3 1.7B and watch for memory pressure." }',
+              1
+          )
           replace_once(
               "native/ios-app/Poki/Settings/LocalModels.swift",
-              '''                    if !BacktapeModel.supported {
-                          Text("This iPhone does not have the memory to run a downloaded model.")
-                      } else {
-                          Text("Only one downloaded model is kept. What a local model is asked never leaves the phone.")
-                      }''',
-              '''                    if !BacktapeModel.memoryRecommended {
-                          Text("Experimental on this iPhone: it has less than 6 GB of memory. Start with Qwen 3 1.7B. Generation is capped at 64 tokens to reduce memory pressure.")
-                      } else {
-                          Text("Only one downloaded model is kept. What a local model is asked never leaves the phone.")
-                      }'''
+              'Text("This iPhone does not have the memory to run a downloaded model.")',
+              'Text("Experimental on this iPhone: it has less than 6 GB of memory. Start with Qwen 3 1.7B. Generation is capped at 64 tokens to reduce memory pressure.")'
           )
+          replace_once(
+              "native/ios-app/Poki/Settings/LocalModels.swift",
+              'LabeledContent("Requires", value: AppLocalization.text("iPhone with 6 GB of Memory"))',
+              'LabeledContent("Memory", value: AppLocalization.text(BacktapeModel.memoryRecommended ? "Recommended" : "Experimental"))'
+          )
+          path.write_text(source)
 
           replace_once(
               "native/ios-app/Poki/Settings/LocalModels.swift",
