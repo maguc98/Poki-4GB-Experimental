@@ -100,30 +100,21 @@ jobs:
               'if !BacktapeModel.memoryRecommended { return "Experimental on this iPhone. Generation is capped at 64 tokens; start with Qwen 3 1.7B and watch for memory pressure." }',
               1
           )
-          replace_once(
-              "native/ios-app/Poki/Settings/LocalModels.swift",
-              'Text("This iPhone does not have the memory to run a downloaded model.")',
-              'Text("Experimental on this iPhone: it has less than 6 GB of memory. Start with Qwen 3 1.7B. Generation is capped at 64 tokens to reduce memory pressure.")'
-          )
-          replace_once(
-              "native/ios-app/Poki/Settings/LocalModels.swift",
-              'LabeledContent("Requires", value: AppLocalization.text("iPhone with 6 GB of Memory"))',
-              'LabeledContent("Memory", value: AppLocalization.text(BacktapeModel.memoryRecommended ? "Recommended" : "Experimental"))'
-          )
+          for old, new in [
+              (
+                  'Text("This iPhone does not have the memory to run a downloaded model.")',
+                  'Text("Experimental on this iPhone: it has less than 6 GB of memory. Start with Qwen 3 1.7B. Generation is capped at 64 tokens to reduce memory pressure.")'
+              ),
+              (
+                  'LabeledContent("Requires", value: AppLocalization.text("iPhone with 6 GB of Memory"))',
+                  'LabeledContent("Memory", value: AppLocalization.text(BacktapeModel.memoryRecommended ? "Recommended" : "Experimental"))'
+              ),
+          ]:
+              count = source.count(old)
+              if count != 1:
+                  raise SystemExit(f"LocalModels.swift: expected one UI patch target, found {count}: {old[:70]}")
+              source = source.replace(old, new, 1)
           path.write_text(source)
-
-          replace_once(
-              "native/ios-app/Poki/Settings/LocalModels.swift",
-              'LabeledContent("Requires", value: AppLocalization.text("iPhone with 6 GB of Memory"))',
-              'LabeledContent("Memory", value: AppLocalization.text(BacktapeModel.memoryRecommended ? "Recommended" : "Experimental"))'
-          )
-
-          replace_once(
-              "native/ios-app/Poki/Settings/LocalModels.swift",
-              'if !BacktapeModel.supported { return "This iPhone does not have enough memory to run this model." }',
-              'if !BacktapeModel.memoryRecommended { return "Experimental on this iPhone. Generation is capped at 64 tokens; start with Qwen 3 1.7B and watch for memory pressure." }'
-          )
-
           print("Applied 4 GB experimental patch to BacktapeModel and LocalModels.")
           PY
 
